@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Troy's US Fuel Price Predictor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; display: flex; justify-content: center; padding: 30px; margin: 0; }
+        .card { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.1); width: 100%; max-width: 450px; text-align: center; }
+        
+        .toggle-container { display: flex; background: #ecf0f1; border-radius: 8px; padding: 4px; margin-bottom: 20px; }
+        .toggle-btn { flex: 1; padding: 12px; margin: 0; border: none; background: transparent; color: #7f8c8d; font-weight: bold; font-size: 0.95rem; border-radius: 6px; cursor: pointer; transition: 0.3s; }
+        .toggle-btn.active { background: #3498db; color: white; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .toggle-btn:hover:not(.active) { background: #dfe6e9; color: #2c3e50; }
+
+        .input-group { text-align: left; margin-bottom: 15px; }
+        label { font-weight: bold; font-size: 0.9rem; color: #333; display: block; margin-bottom: 5px; }
+        select, input[type="number"] { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 1rem; box-sizing: border-box; }
+        .refresh-btn { width: 100%; padding: 12px; border-radius: 6px; background: #2980b9; color: white; border: none; font-weight: bold; cursor: pointer; margin-top: 10px; transition: 0.2s; font-size: 1rem; }
+        .refresh-btn:hover { background: #1f6391; }
+        
+        .gas-val { font-size: 3.5rem; font-weight: bold; color: #27ae60; margin: 10px 0; }
+        .details { font-size: 0.9rem; color: #555; background: #f9f9f9; padding: 12px; border-radius: 6px; margin-bottom: 15px; line-height: 1.5; }
+        canvas { max-width: 100%; height: 220px; margin-top: 10px; }
+        
+        #manualGroup { display: none; background: #ebf5fb; padding: 15px; border-radius: 8px; border: 2px dashed #3498db; margin-bottom: 20px;}
+        #manualInput { font-weight: bold; color: #2980b9; border: 1px solid #3498db; }
+        #status { font-weight: bold; color: #7f8c8d; margin-top: 5px; display: block; }
+        
+        /* New Creator Tag Style */
+        .creator-tag { margin-top: 25px; font-size: 0.85rem; color: #95a5a6; font-weight: 600; letter-spacing: 0.5px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2 style="margin-top: 0; color: #2c3e50;">US Fuel Price Predictor</h2>
+    
+    <div class="toggle-container">
+        <button id="btnApi" class="toggle-btn active" onclick="setMode('api')">Live Market Data</button>
+        <button id="btnManual" class="toggle-btn" onclick="setMode('manual')">Manual Entry</button>
+    </div>
+
+    <div id="manualGroup">
+        <label>Enter Custom Oil Price ($/bbl):</label>
+        <input type="number" id="manualInput" value="100.00" step="1.00" oninput="calculatePrice()">
+    </div>
+
+    <div class="input-group">
+        <label>Select State:</label>
+        <select id="stateSelect" onchange="calculatePrice()"></select>
+    </div>
+
+    <div class="input-group">
+        <label>Fuel Type / Grade:</label>
+        <select id="gradeSelect" onchange="calculatePrice()">
+            <option value="0.00">Regular Gas (87)</option>
+            <option value="0.45">Mid-Grade Gas (89)</option>
+            <option value="0.88">Premium Gas (91/93)</option>
+            <option value="0.75">Diesel</option>
+        </select>
+    </div>
+
+    <div class="gas-val" id="gasDisplay">$--.--</div>
+    
+    <div class="details">
+        <strong>Oil Price Used:</strong> <span id="oilDisplay">Loading...</span><br>
+        <span id="constDisplay">Location + Type Constants: $--.--</span><br>
+        <span id="status">Ready.</span>
+    </div>
+
+    <div id="chartContainer">
+        <canvas id="oilChart"></canvas>
+    </div>
+
+    <button id="refreshBtn" class="refresh-btn" onclick="fetchApiData()">Refresh Live Market Data</button>
+    
+    <div class="creator-tag">Created by Troy G</div>
+</div>
+
+<script>
+    let chartInstance = null;
+    let latestApiPrice = 103.70; 
+    let currentMode = 'api'; 
+
+    const STATE_MARKUPS = {
+        "Alabama": 1.63, "Alaska": 1.42, "Arizona": 1.52, "Arkansas": 1.58, "California": 2.65,
+        "Colorado": 1.55, "Connecticut": 1.58, "Delaware": 1.56, "Florida": 1.72, "Georgia": 1.68,
+        "Hawaii": 2.10, "Idaho": 1.65, "Illinois": 1.95, "Indiana": 1.69, "Iowa": 1.63,
+        "Kansas": 1.57, "Kentucky": 1.58, "Louisiana": 1.53, "Maine": 1.63, "Maryland": 1.80,
+        "Massachusetts": 1.60, "Michigan": 1.63, "Minnesota": 1.67, "Mississippi": 1.51, "Missouri": 1.57,
+        "Montana": 1.66, "Nebraska": 1.64, "Nevada": 1.90, "New Hampshire": 1.57, "New Jersey": 1.78,
+        "New Mexico": 1.50, "New York": 1.85, "North Carolina": 1.73, "North Dakota": 1.56, "Ohio": 1.71,
+        "Oklahoma": 1.35, "Oregon": 2.00, "Pennsylvania": 1.91, "Rhode Island": 1.68, "South Carolina": 1.61,
+        "South Dakota": 1.63, "Tennessee": 1.60, "Texas": 1.45, "Utah": 1.72, "Vermont": 1.65,
+        "Virginia": 1.62, "Washington": 2.35, "West Virginia": 1.69, "Wisconsin": 1.66, "Wyoming": 1.57
+    };
+
+    const stateSelect = document.getElementById('stateSelect');
+    for (const [state, markup] of Object.entries(STATE_MARKUPS)) {
+        const option = document.createElement('option');
+        option.value = markup;
+        option.textContent = state;
+        if (state === "Georgia") option.selected = true; 
+        stateSelect.appendChild(option);
+    }
+
+    function setMode(mode) {
+        currentMode = mode;
+        const btnApi = document.getElementById('btnApi');
+        const btnManual = document.getElementById('btnManual');
+        const manualGroup = document.getElementById('manualGroup');
+        const chartContainer = document.getElementById('chartContainer');
+        const refreshBtn = document.getElementById('refreshBtn');
+        const statusEl = document.getElementById('status');
+
+        if (mode === 'manual') {
+            btnManual.classList.add('active');
+            btnApi.classList.remove('active');
+            manualGroup.style.display = 'block';
+            chartContainer.style.display = 'none';
+            refreshBtn.style.display = 'none';
+            statusEl.textContent = "Using Custom Scenario";
+            statusEl.style.color = '#3498db';
+        } else {
+            btnApi.classList.add('active');
+            btnManual.classList.remove('active');
+            manualGroup.style.display = 'none';
+            chartContainer.style.display = 'block';
+            refreshBtn.style.display = 'block';
+            statusEl.textContent = "Ready.";
+            statusEl.style.color = '#7f8c8d';
+        }
+        calculatePrice();
+    }
+
+    function calculatePrice() {
+        const stateMarkup = parseFloat(document.getElementById('stateSelect').value);
+        const gradeMarkup = parseFloat(document.getElementById('gradeSelect').value);
+        
+        let currentOil = currentMode === 'manual' ? (parseFloat(document.getElementById('manualInput').value) || 0) : latestApiPrice;
+
+        const estimatedGasPrice = (currentOil / 42) + stateMarkup + gradeMarkup;
+        
+        document.getElementById('gasDisplay').textContent = `$${estimatedGasPrice.toFixed(2)}`;
+        document.getElementById('oilDisplay').textContent = `$${currentOil.toFixed(2)} / bbl`;
+        document.getElementById('constDisplay').textContent = `Location + Type Constants: $${(stateMarkup + gradeMarkup).toFixed(2)}`;
+    }
+
+    async function fetchApiData() {
+        const statusEl = document.getElementById('status');
+        statusEl.textContent = "Pulling unlimited data from Yahoo Finance...";
+        statusEl.style.color = '#2980b9';
+        
+        try {
+            const targetUrl = 'https://query1.finance.yahoo.com/v8/finance/chart/CL=F?interval=1d&range=1mo';
+            const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
+            
+            const response = await fetch(proxyUrl);
+            if (!response.ok) throw new Error("Network response was not ok");
+            
+            const data = await response.json();
+            
+            const result = data.chart.result[0];
+            const timestamps = result.timestamp;
+            const closePrices = result.indicators.quote[0].close;
+            
+            const dates = [];
+            const prices = [];
+            
+            for (let i = 0; i < timestamps.length; i++) {
+                if (closePrices[i] !== null) { 
+                    const dateObj = new Date(timestamps[i] * 1000);
+                    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+                    const day = String(dateObj.getDate()).padStart(2, '0');
+                    dates.push(`${month}-${day}`);
+                    prices.push(parseFloat(closePrices[i].toFixed(2)));
+                }
+            }
+
+            latestApiPrice = prices[prices.length - 1];
+            calculatePrice(); 
+            renderChart(dates, prices); 
+            
+            statusEl.textContent = "Market data updated seamlessly.";
+            statusEl.style.color = '#27ae60';
+
+        } catch (error) {
+            console.error(error);
+            statusEl.textContent = "Connection error. Using fallback data.";
+            statusEl.style.color = '#e74c3c';
+            
+            const dummyDates = Array.from({length: 30}, (_, i) => `03-${String(i+1).padStart(2, '0')}`);
+            const dummyPrices = Array.from({length: 30}, (_, i) => 100.00 + (i * 0.1));
+            latestApiPrice = 103.70; 
+            calculatePrice();
+            renderChart(dummyDates, dummyPrices);
+        }
+    }
+
+    function renderChart(dates, prices) {
+        const ctx = document.getElementById('oilChart').getContext('2d');
+        if (chartInstance) chartInstance.destroy(); 
+
+        chartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: dates,
+                datasets: [{
+                    label: 'WTI Crude Price ($)',
+                    data: prices,
+                    borderColor: '#e74c3c',
+                    backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 3,
+                    fill: true,
+                    tension: 0.2
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: { legend: { display: false } },
+                scales: {
+                    y: { 
+                        beginAtZero: false, 
+                        ticks: { callback: function(value) { return '$' + value; } }
+                    }
+                }
+            }
+        });
+    }
+
+    fetchApiData();
+</script>
+</body>
+</html>
